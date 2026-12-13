@@ -1,0 +1,1 @@
+# Keep resumes directory tracked for Cloud Run Docker builds (PDFs remain gitignored)

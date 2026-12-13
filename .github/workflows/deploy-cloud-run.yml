@@ -1,0 +1,64 @@
+name: Test & Deploy to Google Cloud Run (Standby Mode)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies & run mock-only tests
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt
+          pytest tests/test_end_to_end.py -v
+
+      - name: Set up Node 22 & test production frontend build
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  deploy-cloud-run:
+    needs: test
+    if: github.ref == 'refs/heads/main' && vars.ENABLE_CLOUD_RUN_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Cloud Run Service & Worker Job (Stays in STANDBY MODE)
+        run: |
+          gcloud run deploy ramesh-job-automation \
+            --source . \
+            --region "${{ vars.GCP_REGION || 'us-central1' }}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 1 \
+            --memory 512Mi \
+            --set-env-vars "APP_ENV=production,AUTH_ENABLED=true,MONITORING_MODE=cloud,CLOUD_DEPLOYMENT_VERIFIED=false,GEMINI_MODEL=gemini-4-hydrogen,DASHBOARD_ADMIN_EMAIL=${{ secrets.DASHBOARD_ADMIN_EMAIL }},PUBLIC_BASE_URL=${{ vars.CLOUD_RUN_PUBLIC_URL }},FRONTEND_PUBLIC_URL=${{ vars.FRONTEND_PUBLIC_URL }},CORS_ALLOWED_ORIGINS=${{ vars.CORS_ALLOWED_ORIGINS }},GMAIL_OAUTH_REDIRECT_URI_PROD=${{ vars.CLOUD_RUN_PUBLIC_URL }}/api/gmail/oauth/callback,LINKEDIN_OAUTH_REDIRECT_URI_PROD=${{ vars.CLOUD_RUN_PUBLIC_URL }}/api/connections/linkedin/oauth/callback" \
+            --set-secrets "DATABASE_URL=RAMESH_DATABASE_URL:latest,GEMINI_API_KEY=RAMESH_GEMINI_API_KEY:latest,FIRECRAWL_API_KEY=RAMESH_FIRECRAWL_API_KEY:latest,GMAIL_CLIENT_SECRETS_JSON=RAMESH_GMAIL_CLIENT_SECRETS_JSON:latest,LINKEDIN_CLIENT_ID=RAMESH_LINKEDIN_CLIENT_ID:latest,LINKEDIN_CLIENT_SECRET=RAMESH_LINKEDIN_CLIENT_SECRET:latest,AUTH_SECRET_KEY=RAMESH_AUTH_SECRET_KEY:latest,TOKEN_ENCRYPTION_KEY=RAMESH_TOKEN_ENCRYPTION_KEY:latest,DASHBOARD_PASSWORD_HASH=RAMESH_PASSWORD_HASH:latest,CLOUD_SCHEDULER_SECRET=RAMESH_SCHEDULER_SECRET:latest"

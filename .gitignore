@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+backend/data/*.db
+backend/data/*.xlsx
+backend/secrets/
+backend/resumes/*.pdf
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
